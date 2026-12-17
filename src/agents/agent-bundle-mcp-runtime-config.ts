@@ -144,24 +144,36 @@ export function resolveSessionMcpConfigSummary(params: {
     safeServerNamesByServer,
   });
   const sessionServers = params.toolOverrides?.mcpServers;
-  // Keep the policy indicator independent of a session's saved off selection.
-  const blockedServerNames =
-    params.toolDenylist?.length && sessionServers && Object.values(sessionServers).includes(false)
-      ? loadSessionMcpConfig({
-          ...params,
-          toolOverrides: {
-            ...params.toolOverrides,
-            mcpServers: Object.fromEntries(
-              Object.entries(sessionServers).filter(([, selected]) => selected !== false),
-            ),
-          },
-          logDiagnostics: false,
-        }).policyBlockedServerNames
-      : policyBlockedServerNames;
+  if (params.toolDenylist?.length && sessionServers && Object.values(sessionServers).includes(false)) {
+    const allServerNames = Object.keys(
+      loadEmbeddedAgentMcpConfig({
+        ...params,
+        toolOverrides: {
+          ...params.toolOverrides,
+          mcpServers: Object.fromEntries(
+            Object.entries(sessionServers).filter(([, selected]) => selected !== false),
+          ),
+        },
+      }).mcpServers,
+    );
+    const isDenied = createMcpServerToolDenyMatcher(params.toolDenylist);
+    // Evaluate an off server as if only that server were enabled.
+    for (const name of allServerNames) {
+      if (sessionServers[name] !== false || !Object.hasOwn(sessionServers, name)) {
+        continue;
+      }
+      const safeName = assignSafeServerNames(
+        allServerNames.filter((other) => other === name || safeServerNamesByServer.has(other)),
+      ).get(name);
+      if (safeName && isDenied(safeName)) {
+        policyBlockedServerNames.push(name);
+      }
+    }
+  }
   return {
     fingerprint,
     serverNames,
-    policyBlockedServerNames: blockedServerNames,
+    policyBlockedServerNames,
     pluginIdsByServer: new Map(Object.entries(loaded.pluginIdsByServer ?? {})),
   };
 }
